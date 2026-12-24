@@ -1,199 +1,537 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fa" dir="rtl">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>بازی هواپیما با سنسور</title>
-    <style>
-        body {
-            margin: 0;
-            background: #0a1428;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-            overflow: hidden;
-            font-family: Tahoma, sans-serif;
-            touch-action: none;
-        }
-        canvas {
-            background: #0a1428;
-            border: 2px solid #333;
-            touch-action: none;
-        }
-        #startBtn {
-            position: fixed;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            background: #FFD700;
-            color: #0a1428;
-            border: none;
-            padding: 20px 40px;
-            font-size: 24px;
-            font-weight: bold;
-            border-radius: 10px;
-            cursor: pointer;
-            z-index: 10;
-            font-family: Tahoma, sans-serif;
-        }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>هواپیمای آتاری با سنسور گوشی</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0b0d12;
+    color: #eee;
+    font-family: monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    touch-action: none;
+    user-select: none;
+  }
+  .frame {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+  }
+  .hud {
+    width: min(92vw, 360px);
+    display: flex;
+    justify-content: space-between;
+    font-size: 14px;
+    color: #9fe;
+  }
+  canvas {
+    width: min(92vw, 360px);
+    height: auto;
+    background: #05060a;
+    border: 3px solid #333;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    box-shadow: 0 0 0 2px #111, 0 0 25px #000 inset;
+  }
+  button {
+    width: min(92vw, 360px);
+    padding: 12px;
+    font-family: monospace;
+    font-size: 15px;
+    font-weight: bold;
+    color: #111;
+    background: #ffd84a;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  button:active { transform: translateY(1px); }
+  .hint {
+    width: min(92vw, 360px);
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.7;
+    color: #aaa;
+    text-align: center;
+  }
+</style>
 </head>
 <body>
-    <canvas id="game"></canvas>
-    <button id="startBtn">شروع بازی</button>
 
-    <script>
-        const canvas = document.getElementById('game');
-        const ctx = canvas.getContext('2d');
-        const startBtn = document.getElementById('startBtn');
+<div class="frame">
+  <div class="hud">
+    <span>امتیاز: <b id="score">0</b></span>
+    <span>جان: <b id="lives">3</b></span>
+  </div>
 
-        // اندازه بازی (متناسب با صفحه گوشی)
-        canvas.width = 400;
-        canvas.height = 700;
+  <canvas id="game" width="240" height="320"></canvas>
 
-        // هواپیما
-        const plane = {
-            x: canvas.width / 2 - 60,
-            y: canvas.height - 150,
-            w: 120,
-            h: 80
-        };
+  <button id="btn">شروع / فعال‌سازی سنسور</button>
 
-        let obstacles = [];
-        const obstacleW = 100;
-        let obstacleSpeed = 4;
-        let score = 0;
-        let gameOver = false;
-        let frame = 0;
-        let running = false;
+  <p class="hint">
+    گوشی را عمودی بگیر و در حالت عادی نگه دار، بعد دکمه را بزن.
+    چپ/راست با گاما و جلو/عقب با بتا کنترل می‌شود.
+    اگر جهت‌ها برعکس بود، در کد مقدار <code>INVERT_X</code> یا <code>INVERT_Y</code> را عوض کن.
+    روی iOS باید صفحه با HTTPS باز شود.
+  </p>
+</div>
 
-        // مقدار شیب گوشی (محور X)
-        let tilt = 0;
+<script>
+(() => {
+  'use strict';
 
-        // --- سنسور شیب گوشی ---
-        function requestSensor() {
-            // برای iOS باید درخواست مجوز بدیم
-            if (typeof DeviceOrientationEvent !== 'undefined' &&
-                typeof DeviceOrientationEvent.requestPermission === 'function') {
-                DeviceOrientationEvent.requestPermission()
-                    .then(state => {
-                        if (state === 'granted') {
-                            window.addEventListener('deviceorientation', handleOrientation);
-                        }
-                    })
-                    .catch(err => console.log(err));
-            } else {
-                // اندروید و بقیه مرورگرها
-                window.addEventListener('deviceorientation', handleOrientation);
-            }
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  const W = canvas.width;
+  const H = canvas.height;
+
+  const scoreEl = document.getElementById('score');
+  const livesEl = document.getElementById('lives');
+  const btn = document.getElementById('btn');
+
+  // ===== تنظیمات کنترل =====
+  const INVERT_X = false;   // اگر چپ/راست برعکس بود true کن
+  const INVERT_Y = false;   // اگر جلو/عقب برعکس بود true کن
+  const Y_SIGN = 1;         // اگر بالا/پایین برعکس بود -1 کن
+  const TILT_RANGE = 22;    // درجه لازم برای سرعت کامل
+  const DEADZONE = 2.5;     // ناحیه بی‌حرکت
+  const PLAYER_SPEED = 135;
+  const BULLET_SPEED = 260;
+
+  // ===== وضعیت بازی =====
+  let running = false;
+  let score = 0;
+  let lives = 3;
+  let invuln = 0;
+
+  let player = {
+    x: W / 2,
+    y: H - 55,
+    w: 18,
+    h: 18
+  };
+
+  let bullets = [];
+  let enemies = [];
+  let particles = [];
+  let stars = [];
+
+  let fireTimer = 0;
+  let spawnTimer = 0.6;
+  let lastTime = 0;
+
+  // ===== سنسور =====
+  let sensorActive = false;
+  let sensorListenersAdded = false;
+  let orient = null;
+  let baseGamma = 0;
+  let baseBeta = 0;
+  let calibrated = false;
+
+  // ===== کلیدها =====
+  const keys = {};
+
+  function rand(a, b) {
+    return a + Math.random() * (b - a);
+  }
+
+  function clamp(v, a, b) {
+    return Math.max(a, Math.min(b, v));
+  }
+
+  function overlap(a, b) {
+    return (
+      Math.abs(a.x - b.x) < (a.w + b.w) / 2 &&
+      Math.abs(a.y - b.y) < (a.h + b.h) / 2
+    );
+  }
+
+  function updateHud() {
+    scoreEl.textContent = score;
+    livesEl.textContent = Math.max(0, lives);
+  }
+
+  function initStars() {
+    stars = [];
+    for (let i = 0; i < 60; i++) {
+      stars.push({
+        x: rand(0, W),
+        y: rand(0, H),
+        s: Math.random() < 0.8 ? 1 : 2,
+        v: rand(8, 35),
+        c: Math.random() < 0.3 ? '#8899ff' : '#ffffff'
+      });
+    }
+  }
+
+  function resetGame() {
+    score = 0;
+    lives = 3;
+    invuln = 1.0;
+    bullets = [];
+    enemies = [];
+    particles = [];
+    player.x = W / 2;
+    player.y = H - 55;
+    fireTimer = 0;
+    spawnTimer = 0.6;
+    updateHud();
+  }
+
+  function spawnParticles(x, y) {
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = rand(20, 85);
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s,
+        life: 0.45,
+        max: 0.45,
+        c: Math.random() < 0.5 ? '#ffd84a' : '#ff6a3b'
+      });
+    }
+  }
+
+  // ===== سنسور گوشی =====
+  function onOrientation(e) {
+    if (e.gamma == null && e.beta == null) return;
+
+    if (!calibrated) {
+      baseGamma = e.gamma || 0;
+      baseBeta = e.beta || 0;
+      calibrated = true;
+    }
+
+    orient = {
+      gamma: e.gamma || 0,
+      beta: e.beta || 0
+    };
+
+    sensorActive = true;
+  }
+
+  async function enableSensor() {
+    if (sensorListenersAdded) return;
+
+    try {
+      if (
+        typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function'
+      ) {
+        const permission = await DeviceOrientationEvent.requestPermission();
+        if (permission !== 'granted') {
+          sensorActive = false;
+          return;
         }
+      }
 
-        function handleOrientation(e) {
-            // مقدار شیب افقی گوشی
-            if (e.gamma !== null) {
-                tilt = e.gamma; // بین -90 تا 90
-            }
+      window.addEventListener('deviceorientation', onOrientation, true);
+      sensorListenersAdded = true;
+    } catch (err) {
+      console.warn('سنسور فعال نشد:', err);
+      sensorActive = false;
+    }
+  }
+
+  function getTilt() {
+    if (!orient || !calibrated) return { x: 0, y: 0 };
+
+    let dx = orient.gamma - baseGamma;
+    let dy = orient.beta - baseBeta;
+
+    return { x: dx, y: dy };
+  }
+
+  // ===== ورودی کلید =====
+  window.addEventListener('keydown', (e) => {
+    keys[e.key] = true;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
+      e.preventDefault();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    keys[e.key] = false;
+  });
+
+  // ===== به‌روزرسانی بازی =====
+  function update(dt) {
+    if (!running) return;
+
+    invuln = Math.max(0, invuln - dt);
+
+    let ax = 0;
+    let ay = 0;
+
+    if (sensorActive) {
+      const t = getTilt();
+
+      let tx = Math.abs(t.x) < DEADZONE ? 0 : clamp(t.x / TILT_RANGE, -1, 1);
+      let ty = Math.abs(t.y) < DEADZONE ? 0 : clamp(t.y / TILT_RANGE, -1, 1);
+
+      if (INVERT_X) tx = -tx;
+      if (INVERT_Y) ty = -ty;
+
+      ax = tx;
+      ay = ty * Y_SIGN;
+    } else {
+      ax = ((keys.ArrowRight || keys.d) ? 1 : 0) -
+           ((keys.ArrowLeft || keys.a) ? 1 : 0);
+
+      ay = ((keys.ArrowDown || keys.s) ? 1 : 0) -
+           ((keys.ArrowUp || keys.w) ? 1 : 0);
+    }
+
+    player.x += ax * PLAYER_SPEED * dt;
+    player.y += ay * PLAYER_SPEED * dt;
+
+    player.x = clamp(player.x, player.w / 2 + 2, W - player.w / 2 - 2);
+    player.y = clamp(player.y, player.h / 2 + 24, H - player.h / 2 - 4);
+
+    // شلیک خودکار
+    fireTimer -= dt;
+    if (fireTimer <= 0) {
+      bullets.push({
+        x: player.x,
+        y: player.y - 12,
+        w: 3,
+        h: 8
+      });
+      fireTimer = 0.2;
+    }
+
+    // گلوله‌ها
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      const b = bullets[i];
+      b.y -= BULLET_SPEED * dt;
+      if (b.y < -10) bullets.splice(i, 1);
+    }
+
+    // تولید دشمن
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      const speed = 50 + Math.min(80, score * 0.8);
+
+      enemies.push({
+        x: rand(20, W - 20),
+        y: -12,
+        w: 16,
+        h: 12,
+        vx: rand(-25, 25),
+        vy: speed
+      });
+
+      spawnTimer = Math.max(0.28, 0.85 - score * 0.004);
+    }
+
+    // دشمن‌ها
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i];
+
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+
+      if (e.x < 12) {
+        e.x = 12;
+        e.vx *= -1;
+      }
+      if (e.x > W - 12) {
+        e.x = W - 12;
+        e.vx *= -1;
+      }
+
+      if (e.y > H + 20) {
+        enemies.splice(i, 1);
+        continue;
+      }
+
+      // برخورد گلوله با دشمن
+      let hit = false;
+      for (let j = bullets.length - 1; j >= 0; j--) {
+        if (overlap(bullets[j], e)) {
+          bullets.splice(j, 1);
+          hit = true;
+          break;
         }
+      }
 
-        // --- شروع بازی ---
-        startBtn.addEventListener('click', () => {
-            startBtn.style.display = 'none';
-            running = true;
-            requestSensor();
-            reset();
-        });
+      if (hit) {
+        score += 10;
+        updateHud();
+        spawnParticles(e.x, e.y);
+        enemies.splice(i, 1);
+        continue;
+      }
 
-        function reset() {
-            obstacles = [];
-            score = 0;
-            gameOver = false;
-            plane.x = canvas.width / 2 - plane.w / 2;
+      // برخورد دشمن با هواپیما
+      if (invuln <= 0 && overlap(player, e)) {
+        lives--;
+        updateHud();
+        invuln = 1.5;
+        spawnParticles(player.x, player.y);
+        enemies.splice(i, 1);
+
+        if (lives <= 0) {
+          running = false;
+          btn.textContent = 'شروع دوباره';
         }
+      }
+    }
 
-        function update() {
-            if (!running || gameOver) return;
+    // ذرات انفجار
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
 
-            // حرکت هواپیما بر اساس شیب گوشی
-            // gamma منفی = گوشی به چپ، مثبت = به راست
-            plane.x += tilt * 6;
-            if (plane.x < 0) plane.x = 0;
-            if (plane.x > canvas.width - plane.w) plane.x = canvas.width - plane.w;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
 
-            // ساخت مانع
-            frame++;
-            if (frame % 60 === 0) {
-                const x = Math.random() * (canvas.width - obstacleW);
-                obstacles.push({ x: x, y: -obstacleW, w: obstacleW, h: obstacleW });
-            }
+    // ستاره‌ها
+    for (const s of stars) {
+      s.y += s.v * dt;
+      if (s.y > H) {
+        s.y = 0;
+        s.x = rand(0, W);
+      }
+    }
+  }
 
-            // حرکت موانع
-            for (let i = obstacles.length - 1; i >= 0; i--) {
-                obstacles[i].y += obstacleSpeed;
-                if (obstacles[i].y > canvas.height) {
-                    obstacles.splice(i, 1);
-                    score++;
-                }
-            }
+  // ===== رسم =====
+  function drawPlane(x, y) {
+    // بال‌ها
+    ctx.fillStyle = '#d8d8d8';
+    ctx.fillRect(x - 10, y - 2, 20, 4);
 
-            // برخورد
-            for (let o of obstacles) {
-                if (plane.x < o.x + o.w &&
-                    plane.x + plane.w > o.x &&
-                    plane.y < o.y + o.h &&
-                    plane.y + plane.h > o.y) {
-                    gameOver = true;
-                }
-            }
-        }
+    // بدنه
+    ctx.fillRect(x - 3, y - 9, 6, 18);
 
-        function draw() {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // دماغه
+    ctx.fillStyle = '#ffd84a';
+    ctx.fillRect(x - 2, y - 11, 4, 4);
 
-            // هواپیما
-            ctx.fillStyle = '#FFD700';
-            ctx.fillRect(plane.x, plane.y, plane.w, plane.h);
-            ctx.fillStyle = '#fff';
-            ctx.beginPath();
-            ctx.arc(plane.x + plane.w / 2, plane.y + plane.h / 2, 10, 0, Math.PI * 2);
-            ctx.fill();
+    // کابین
+    ctx.fillStyle = '#33d6ff';
+    ctx.fillRect(x - 2, y - 2, 4, 5);
 
-            // موانع
-            ctx.fillStyle = '#FF4444';
-            for (let o of obstacles) {
-                ctx.fillRect(o.x, o.y, o.w, o.h);
-            }
+    // دم
+    ctx.fillStyle = '#ff4a4a';
+    ctx.fillRect(x - 5, y + 8, 10, 2);
 
-            // امتیاز
-            ctx.fillStyle = '#fff';
-            ctx.font = '30px Tahoma';
-            ctx.fillText('امتیاز: ' + score, 20, 50);
+    // جزئیات
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - 1, y - 6, 2, 2);
+  }
 
-            // پایان
-            if (gameOver) {
-                ctx.fillStyle = '#FF4444';
-                ctx.font = '40px Tahoma';
-                ctx.fillText('بازی تمام شد!', 80, canvas.height / 2);
-                ctx.fillStyle = '#fff';
-                ctx.font = '20px Tahoma';
-                ctx.fillText('برای شروع دوباره کلیک کن', 90, canvas.height / 2 + 50);
-            }
-        }
+  function drawEnemy(e) {
+    const x = e.x;
+    const y = e.y;
 
-        // شروع دوباره بعد از باخت
-        canvas.addEventListener('click', () => {
-            if (gameOver) {
-                reset();
-            }
-        });
+    ctx.fillStyle = '#ff3b3b';
+    ctx.fillRect(x - 8, y - 4, 16, 8);
 
-        function loop() {
-            update();
-            draw();
-            requestAnimationFrame(loop);
-        }
+    ctx.fillStyle = '#ff9a3b';
+    ctx.fillRect(x - 4, y - 8, 8, 4);
 
-        loop();
-    </script>
+    ctx.fillStyle = '#111';
+    ctx.fillRect(x - 5, y - 1, 3, 3);
+    ctx.fillRect(x + 2, y - 1, 3, 3);
+
+    ctx.fillStyle = '#ffd0d0';
+    ctx.fillRect(x - 2, y + 4, 4, 2);
+  }
+
+  function draw() {
+    // پس‌زمینه
+    ctx.fillStyle = '#05060a';
+    ctx.fillRect(0, 0, W, H);
+
+    // ستاره‌ها
+    for (const s of stars) {
+      ctx.fillStyle = s.c;
+      ctx.fillRect(s.x | 0, s.y | 0, s.s, s.s);
+    }
+
+    // ذرات
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.c;
+      ctx.fillRect(p.x | 0, p.y | 0, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // گلوله‌ها
+    ctx.fillStyle = '#ffe24a';
+    for (const b of bullets) {
+      ctx.fillRect(b.x - 1, b.y - 4, 2, 8);
+    }
+
+    // دشمن‌ها
+    for (const e of enemies) {
+      drawEnemy(e);
+    }
+
+    // هواپیما با چشمک‌زدن هنگام مصونیت
+    const blink = invuln > 0 && Math.floor(performance.now() / 100) % 2 === 0;
+    if (!blink) {
+      drawPlane(player.x, player.y);
+    }
+
+    // پیام شروع / پایان
+    if (!running) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 16px monospace';
+      ctx.fillText(lives <= 0 ? 'GAME OVER' : 'PRESS START', W / 2, H / 2 - 8);
+
+      ctx.font = '10px monospace';
+      ctx.fillStyle = '#aaa';
+      ctx.fillText('دکمه پایین را بزن', W / 2, H / 2 + 14);
+    }
+  }
+
+  // ===== حلقه بازی =====
+  function loop(now) {
+    if (!lastTime) lastTime = now;
+
+    const dt = Math.min((now - lastTime) / 1000, 0.033);
+    lastTime = now;
+
+    update(dt);
+    draw();
+
+    requestAnimationFrame(loop);
+  }
+
+  // ===== شروع =====
+  btn.addEventListener('click', async () => {
+    await enableSensor();
+    resetGame();
+    running = true;
+    btn.textContent = 'ری‌استارت';
+  });
+
+  initStars();
+  resetGame();
+  requestAnimationFrame(loop);
+})();
+</script>
 </body>
 </html>
