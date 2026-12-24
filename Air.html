@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>بازی هواپیما با سنسور</title>
+    <style>
+        body {
+            margin: 0;
+            background: #0a1428;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: Tahoma, sans-serif;
+            touch-action: none;
+        }
+        canvas {
+            background: #0a1428;
+            border: 2px solid #333;
+            touch-action: none;
+        }
+        #startBtn {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: #FFD700;
+            color: #0a1428;
+            border: none;
+            padding: 20px 40px;
+            font-size: 24px;
+            font-weight: bold;
+            border-radius: 10px;
+            cursor: pointer;
+            z-index: 10;
+            font-family: Tahoma, sans-serif;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game"></canvas>
+    <button id="startBtn">شروع بازی</button>
+
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+
+        // اندازه بازی (متناسب با صفحه گوشی)
+        canvas.width = 400;
+        canvas.height = 700;
+
+        // هواپیما
+        const plane = {
+            x: canvas.width / 2 - 60,
+            y: canvas.height - 150,
+            w: 120,
+            h: 80
+        };
+
+        let obstacles = [];
+        const obstacleW = 100;
+        let obstacleSpeed = 4;
+        let score = 0;
+        let gameOver = false;
+        let frame = 0;
+        let running = false;
+
+        // مقدار شیب گوشی (محور X)
+        let tilt = 0;
+
+        // --- سنسور شیب گوشی ---
+        function requestSensor() {
+            // برای iOS باید درخواست مجوز بدیم
+            if (typeof DeviceOrientationEvent !== 'undefined' &&
+                typeof DeviceOrientationEvent.requestPermission === 'function') {
+                DeviceOrientationEvent.requestPermission()
+                    .then(state => {
+                        if (state === 'granted') {
+                            window.addEventListener('deviceorientation', handleOrientation);
+                        }
+                    })
+                    .catch(err => console.log(err));
+            } else {
+                // اندروید و بقیه مرورگرها
+                window.addEventListener('deviceorientation', handleOrientation);
+            }
+        }
+
+        function handleOrientation(e) {
+            // مقدار شیب افقی گوشی
+            if (e.gamma !== null) {
+                tilt = e.gamma; // بین -90 تا 90
+            }
+        }
+
+        // --- شروع بازی ---
+        startBtn.addEventListener('click', () => {
+            startBtn.style.display = 'none';
+            running = true;
+            requestSensor();
+            reset();
+        });
+
+        function reset() {
+            obstacles = [];
+            score = 0;
+            gameOver = false;
+            plane.x = canvas.width / 2 - plane.w / 2;
+        }
+
+        function update() {
+            if (!running || gameOver) return;
+
+            // حرکت هواپیما بر اساس شیب گوشی
+            // gamma منفی = گوشی به چپ، مثبت = به راست
+            plane.x += tilt * 6;
+            if (plane.x < 0) plane.x = 0;
+            if (plane.x > canvas.width - plane.w) plane.x = canvas.width - plane.w;
+
+            // ساخت مانع
+            frame++;
+            if (frame % 60 === 0) {
+                const x = Math.random() * (canvas.width - obstacleW);
+                obstacles.push({ x: x, y: -obstacleW, w: obstacleW, h: obstacleW });
+            }
+
+            // حرکت موانع
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].y += obstacleSpeed;
+                if (obstacles[i].y > canvas.height) {
+                    obstacles.splice(i, 1);
+                    score++;
+                }
+            }
+
+            // برخورد
+            for (let o of obstacles) {
+                if (plane.x < o.x + o.w &&
+                    plane.x + plane.w > o.x &&
+                    plane.y < o.y + o.h &&
+                    plane.y + plane.h > o.y) {
+                    gameOver = true;
+                }
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // هواپیما
+            ctx.fillStyle = '#FFD700';
+            ctx.fillRect(plane.x, plane.y, plane.w, plane.h);
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(plane.x + plane.w / 2, plane.y + plane.h / 2, 10, 0, Math.PI * 2);
+            ctx.fill();
+
+            // موانع
+            ctx.fillStyle = '#FF4444';
+            for (let o of obstacles) {
+                ctx.fillRect(o.x, o.y, o.w, o.h);
+            }
+
+            // امتیاز
+            ctx.fillStyle = '#fff';
+            ctx.font = '30px Tahoma';
+            ctx.fillText('امتیاز: ' + score, 20, 50);
+
+            // پایان
+            if (gameOver) {
+                ctx.fillStyle = '#FF4444';
+                ctx.font = '40px Tahoma';
+                ctx.fillText('بازی تمام شد!', 80, canvas.height / 2);
+                ctx.fillStyle = '#fff';
+                ctx.font = '20px Tahoma';
+                ctx.fillText('برای شروع دوباره کلیک کن', 90, canvas.height / 2 + 50);
+            }
+        }
+
+        // شروع دوباره بعد از باخت
+        canvas.addEventListener('click', () => {
+            if (gameOver) {
+                reset();
+            }
+        });
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+</html>
